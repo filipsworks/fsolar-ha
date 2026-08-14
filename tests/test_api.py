@@ -1,0 +1,114 @@
+"""Self-check for the API client. Run with: python tests/test_api.py"""
+
+import asyncio
+import base64
+import importlib.util
+import sys
+import types
+from datetime import timedelta
+from pathlib import Path
+
+# aiohttp is only used for typing and one except clause; stub it so the check
+# runs without a Home Assistant environment installed.
+if "aiohttp" not in sys.modules:
+    _stub = types.ModuleType("aiohttp")
+    _stub.ClientError = type("ClientError", (Exception,), {})
+    _stub.ClientSession = object
+    sys.modules["aiohttp"] = _stub
+
+# Loaded by path: the package __init__ imports Home Assistant, api.py does not.
+_spec = importlib.util.spec_from_file_location(
+    "felicity_api",
+    Path(__file__).resolve().parents[1]
+    / "custom_components"
+    / "felicity_solar"
+    / "api.py",
+)
+_api = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_api)
+
+FelicitySolarApi = _api.FelicitySolarApi
+FelicitySolarAuthError = _api.FelicitySolarAuthError
+encrypt_password = _api.encrypt_password
+parse_tz_offset = _api.parse_tz_offset
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self._body = body
+
+    def raise_for_status(self):
+        pass
+
+    async def json(self, content_type=None):
+        return self._body
+
+
+class FakeSession:
+    """Replays a queued list of response envelopes and records the requests."""
+
+    def __init__(self, bodies):
+        self._bodies = list(bodies)
+        self.calls = []
+
+    async def post(self, url, json, headers):
+        self.calls.append((url, json, headers))
+        return FakeResponse(self._bodies.pop(0))
+
+
+def test_tz_offset():
+    assert parse_tz_offset("UTC+02:00") == timedelta(hours=2)
+    assert parse_tz_offset("UTC-05:30") == timedelta(hours=-5, minutes=-30)
+    assert parse_tz_offset(None) == timedelta()
+    assert parse_tz_offset("garbage") == timedelta()
+
+
+def test_encrypt_password():
+    first = encrypt_password("hunter2")
+    second = encrypt_password("hunter2")
+    assert len(base64.b64decode(first)) == 256  # 2048-bit RSA block
+    assert first != second  # PKCS#1 v1.5 padding is randomised
+
+
+def test_login_and_auth_header():
+    session = FakeSession([{"code": 200, "message": "ok", "data": {"token": "Bearer_x"}}])
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    asyncio.run(api.async_login())
+    _url, payload, headers = session.calls[0]
+    assert payload["userName"] == "user@example.com"
+    assert payload["password"] != "pw"
+    assert "Authorization" not in headers
+
+
+def test_snapshot_relogins_on_expired_token():
+    session = FakeSession(
+        [
+            {"code": 200, "data": {"token": "Bearer_old"}},
+            {"code": 998, "message": "expired"},
+            {"code": 200, "data": {"token": "Bearer_new"}},
+            {"code": 200, "data": {"battSoc": "21"}},
+        ]
+    )
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    data = asyncio.run(api.async_get_snapshot("SN1", "BP", timedelta(hours=2)))
+    assert data == {"battSoc": "21"}
+    assert session.calls[-1][2]["Authorization"] == "Bearer_new"
+    date_str = session.calls[-1][1]["dateStr"]
+    assert len(date_str) == 19 and date_str[4] == "-" and date_str[13] == ":"
+
+
+def test_wrong_password_raises_auth_error():
+    session = FakeSession([{"code": 1002006, "message": "Wrong password"}])
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    try:
+        asyncio.run(api.async_login())
+    except FelicitySolarAuthError:
+        return
+    raise AssertionError("expected FelicitySolarAuthError")
+
+
+if __name__ == "__main__":
+    for name, func in sorted(globals().items()):
+        if name.startswith("test_"):
+            func()
+            print(f"ok {name}")

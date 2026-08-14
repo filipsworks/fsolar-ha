@@ -1,0 +1,12 @@
+{
+  "domain": "felicity_solar",
+  "name": "Felicity Solar",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/filipsworks/fsolar-ha",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/filipsworks/fsolar-ha/issues",
+  "requirements": [],
+  "version": "1.0.0"
+}

@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Felicity Solar account",
+        "description": "Sign in with the same credentials you use in the Shine app or portal.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Felicity Solar",
+        "description": "The stored password for {username} no longer works. Enter the current one.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to reach the Felicity Solar cloud",
+      "invalid_auth": "Invalid email or password"
+    },
+    "abort": {
+      "already_configured": "This account is already set up",
+      "reauth_successful": "Re-authentication was successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Felicity Solar options",
+        "description": "The hardware uploads a new sample every 5 minutes; polling faster only adds API calls.",
+        "data": {
+          "scan_interval": "Update interval (minutes)"
+        }
+      }
+    }
+  }
+}

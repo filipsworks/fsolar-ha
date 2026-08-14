@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Konto Felicity Solar",
+        "description": "Zaloguj się danymi używanymi w aplikacji lub portalu Shine.",
+        "data": {
+          "username": "E-mail",
+          "password": "Hasło"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Ponowne logowanie Felicity Solar",
+        "description": "Zapisane hasło dla {username} przestało działać. Podaj aktualne.",
+        "data": {
+          "password": "Hasło"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Nie udało się połączyć z chmurą Felicity Solar",
+      "invalid_auth": "Nieprawidłowy e-mail lub hasło"
+    },
+    "abort": {
+      "already_configured": "To konto jest już skonfigurowane",
+      "reauth_successful": "Ponowne logowanie zakończone powodzeniem"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opcje Felicity Solar",
+        "description": "Urządzenie wysyła nową próbkę co 5 minut; częstsze odpytywanie tylko zwiększa liczbę zapytań do API.",
+        "data": {
+          "scan_interval": "Interwał odświeżania (minuty)"
+        }
+      }
+    }
+  }
+}
