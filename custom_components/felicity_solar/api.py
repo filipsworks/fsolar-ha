@@ -43,14 +43,21 @@ _LOGIN_PUBLIC_KEY = (
 
 CODE_OK = 200
 CODE_TOKEN_EXPIRED = 998
-# 1002006 wrong password, 1002005 unknown account, 2001528 insufficient rights.
-_AUTH_CODES = {CODE_TOKEN_EXPIRED, 1002005, 1002006, 2001528}
+CODE_UNKNOWN_ACCOUNT = 1002005
+CODE_MOVED_TO_EU = 1006062
+# 1002006 wrong password, 2001528 insufficient rights.
+_AUTH_CODES = {CODE_TOKEN_EXPIRED, CODE_UNKNOWN_ACCOUNT, 1002006, 2001528}
 
 _TZ_RE = re.compile(r"UTC([+-])(\d{1,2}):?(\d{2})?")
 
 
 class FelicitySolarError(Exception):
     """Generic API failure."""
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        """Keep the server's error code next to the message."""
+        super().__init__(message)
+        self.code = code
 
 
 class FelicitySolarAuthError(FelicitySolarError):
@@ -73,12 +80,16 @@ def encrypt_password(password: str) -> str:
     return base64.b64encode(key.encrypt(password.encode(), padding.PKCS1v15())).decode()
 
 
-def _is_eu_redirect(message: str) -> bool:
+def _is_eu_redirect(err: FelicitySolarError) -> bool:
     """True when the international node refuses an account moved to the
     European site (or demands a newer app, which for migrated accounts
     is the same refusal)."""
-    text = message.lower()
-    return "european site" in text or "update your app" in text
+    text = str(err).lower()
+    return (
+        err.code == CODE_MOVED_TO_EU
+        or "european site" in text
+        or "update your app" in text
+    )
 
 
 class FelicitySolarApi:
@@ -99,12 +110,20 @@ class FelicitySolarApi:
         try:
             data = await self._login_once()
         except FelicitySolarError as err:
-            if self._node == "EU" or not _is_eu_redirect(str(err)):
+            if self._node == "EU" or not _is_eu_redirect(err):
                 raise
             _LOGGER.debug("Account moved to the European site, retrying on EU node")
             self._api_base = API_BASE_EU
             self._node = "EU"
-            data = await self._login_once()
+            try:
+                data = await self._login_once()
+            except Exception as eu_err:
+                self._api_base = API_BASE_INT
+                self._node = "INT"
+                # Not an EU account, so the refusal really was about the app version.
+                if getattr(eu_err, "code", None) == CODE_UNKNOWN_ACCOUNT:
+                    raise err from eu_err
+                raise
         token = data.get("token")
         if not token:
             raise FelicitySolarAuthError("Login response contained no token")
@@ -149,7 +168,8 @@ class FelicitySolarApi:
     async def _post(
         self, path: str, payload: dict[str, Any], *, auth: bool = True, retry: bool = True
     ) -> dict[str, Any]:
-        """POST a JSON envelope, re-logging in once if the token expired."""
+        """POST a JSON envelope, re-logging in once if the token expired
+        or the account was moved to the European site."""
         if auth and self._token is None:
             await self.async_login()
 
@@ -176,10 +196,13 @@ class FelicitySolarApi:
             return body.get("data") or {}
 
         message = body.get("message") or f"code {code}"
-        if code == CODE_TOKEN_EXPIRED and auth and retry:
+        if code in _AUTH_CODES:
+            error = FelicitySolarAuthError(message, code)
+        else:
+            error = FelicitySolarError(f"{path}: {message}", code)
+        moved = self._node == "INT" and _is_eu_redirect(error)
+        if (code == CODE_TOKEN_EXPIRED or moved) and auth and retry:
             self._token = None
             await self.async_login()
             return await self._post(path, payload, auth=auth, retry=False)
-        if code in _AUTH_CODES:
-            raise FelicitySolarAuthError(message)
-        raise FelicitySolarError(f"{path}: {message}")
+        raise error

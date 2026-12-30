@@ -29,6 +29,7 @@ _spec.loader.exec_module(_api)
 
 FelicitySolarApi = _api.FelicitySolarApi
 FelicitySolarAuthError = _api.FelicitySolarAuthError
+FelicitySolarError = _api.FelicitySolarError
 encrypt_password = _api.encrypt_password
 parse_tz_offset = _api.parse_tz_offset
 
@@ -135,6 +136,60 @@ def test_login_switches_to_eu_node():
     assert session.calls[2][0].startswith("https://shine-api-eu.felicitysolar.com/")
     assert session.calls[2][0].endswith("/app/device/list_device_all_type")
     assert session.calls[2][2]["Authorization"] == "Bearer_eu"
+
+
+def test_outdated_app_is_not_reported_as_bad_credentials():
+    refusals = [
+        {"code": 1, "message": "Please update your app"},
+        {"code": 1002005, "message": "Account does not exist"},
+    ]
+    session = FakeSession(refusals * 2)
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    for _ in range(2):
+        try:
+            asyncio.run(api.async_login())
+        except FelicitySolarError as err:
+            assert not isinstance(err, FelicitySolarAuthError)
+            assert "update your app" in str(err)
+        else:
+            raise AssertionError("expected FelicitySolarError")
+    # The failed switch is undone: the second login starts on INT again.
+    assert session.calls[2][0].startswith("https://shine-api.felicitysolar.com/")
+    assert session.calls[2][2]["Node"] == "INT"
+
+
+def test_wrong_password_on_eu_node_raises_auth_error():
+    session = FakeSession(
+        [
+            {"code": 1006062, "message": "moved"},
+            {"code": 1002006, "message": "Wrong password"},
+        ]
+    )
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    try:
+        asyncio.run(api.async_login())
+    except FelicitySolarAuthError:
+        return
+    raise AssertionError("expected FelicitySolarAuthError")
+
+
+def test_data_call_switches_to_eu_node():
+    moved = {"code": 1006062, "message": "moved"}
+    session = FakeSession(
+        [
+            {"code": 200, "data": {"token": "Bearer_int"}},
+            moved,
+            moved,
+            {"code": 200, "data": {"token": "Bearer_eu"}},
+            {"code": 200, "data": {"dataList": [{"deviceSn": "SN1"}]}},
+        ]
+    )
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    assert asyncio.run(api.async_get_devices()) == [{"deviceSn": "SN1"}]
+    url, _payload, headers = session.calls[-1]
+    assert url.startswith("https://shine-api-eu.felicitysolar.com/")
+    assert headers["Node"] == "EU"
+    assert headers["Authorization"] == "Bearer_eu"
 
 
 if __name__ == "__main__":
