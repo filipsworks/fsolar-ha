@@ -40,14 +40,17 @@ Manual install: copy `custom_components/felicity_solar` into your
 
 ## API notes
 
-Reverse-engineered from the Shine web app; there is no public API contract, so
-Felicity can change it without warning.
+Reverse-engineered from the Fsolar app; there is no public API contract, so
+Felicity can change it without warning. Since the December 2026 server
+upgrade the client speaks the app 4.x protocol (`/app/...` paths, app
+headers including the regional `Node` header) and switches accounts moved
+to the European site to `shine-api-eu.felicitysolar.com` automatically.
 
 | Call | Purpose |
 | --- | --- |
-| `POST /userlogin` | `{userName, password: RSA_PKCS1v15(pw), version: "1.0"}` → `data.token` |
-| `POST /device/list_device_all_type` | `{pageNum, pageSize}` → devices on the account |
-| `POST /device/get_device_snapshot` | `{deviceSn, deviceType, dateStr}` → latest sample |
+| `POST /app/base/userlogin` | `{userName, password: RSA_PKCS1v15(pw), version: <app version>}` → `data.token` |
+| `POST /app/device/list_device_all_type` | `{pageNum, pageSize}` → devices on the account |
+| `POST /app/device/get_device_snapshot` | `{deviceSn, deviceType, dateStr}` → latest sample |
 
 The token is sent verbatim in the `Authorization` header (it already carries its
 `Bearer_` prefix). `dateStr` must be the current time in the device's own time

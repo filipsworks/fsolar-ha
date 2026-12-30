@@ -77,7 +77,12 @@ def test_login_and_auth_header():
     _url, payload, headers = session.calls[0]
     assert payload["userName"] == "user@example.com"
     assert payload["password"] != "pw"
+    assert payload["version"] == _api.APP_VERSION
     assert "Authorization" not in headers
+    assert headers["source"] == "ANDROID"
+    assert headers["version"] == _api.APP_VERSION
+    assert headers["Node"] == "INT"
+    assert _url.endswith("/app/base/userlogin")
 
 
 def test_snapshot_relogins_on_expired_token():
@@ -105,6 +110,31 @@ def test_wrong_password_raises_auth_error():
     except FelicitySolarAuthError:
         return
     raise AssertionError("expected FelicitySolarAuthError")
+
+
+
+def test_login_switches_to_eu_node():
+    session = FakeSession(
+        [
+            {
+                "code": 1006062,
+                "message": "Due to an upgrade of the Fsolar server, you have "
+                "been granted access to exclusive European site services",
+            },
+            {"code": 200, "data": {"token": "Bearer_eu"}},
+            {"code": 200, "data": {"dataList": [{"deviceSn": "SN1"}]}},
+        ]
+    )
+    api = FelicitySolarApi(session, "user@example.com", "pw")
+    devices = asyncio.run(api.async_get_devices())
+    assert devices == [{"deviceSn": "SN1"}]
+    assert session.calls[0][0].startswith("https://shine-api.felicitysolar.com/")
+    assert session.calls[1][0].startswith("https://shine-api-eu.felicitysolar.com/")
+    assert session.calls[1][2]["Node"] == "EU"
+    # Data calls stay on the EU node with the EU token.
+    assert session.calls[2][0].startswith("https://shine-api-eu.felicitysolar.com/")
+    assert session.calls[2][0].endswith("/app/device/list_device_all_type")
+    assert session.calls[2][2]["Authorization"] == "Bearer_eu"
 
 
 if __name__ == "__main__":

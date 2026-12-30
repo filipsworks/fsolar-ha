@@ -1,7 +1,12 @@
-"""Client for the Felicity Solar Shine cloud API.
+"""Client for the Felicity Solar Fsolar cloud API (app 4.x protocol).
 
-The Shine web portal talks to https://shine-api.felicitysolar.com with a JSON
-envelope of the form ``{"code": 200, "message": ..., "data": ...}``. Login
+Since the December 2026 server upgrade the API expects the Fsolar mobile
+app protocol: ``/app/...`` paths, app headers (``source``, ``version``,
+``Node``, ``lang``) and the app version in the login payload. Accounts
+moved to the European site are refused on the international host and must
+log in on ``shine-api-eu.felicitysolar.com`` with ``Node: EU``; the client
+switches automatically when the server says so. Responses keep the JSON
+envelope ``{"code": 200, "message": ..., "data": ...}``. Login
 RSA-encrypts the password with a public key that is shipped inside the web
 app bundle, and returns a bearer token that is sent back verbatim in the
 ``Authorization`` header (the ``Bearer_`` prefix is part of the token value).
@@ -21,7 +26,10 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 _LOGGER = logging.getLogger(__name__)
 
-API_BASE = "https://shine-api.felicitysolar.com"
+API_BASE_INT = "https://shine-api.felicitysolar.com"
+API_BASE_EU = "https://shine-api-eu.felicitysolar.com"
+# Fsolar app version presented to the server; keep near the current release.
+APP_VERSION = "4.1.13"
 
 # Taken from the Shine web app (assets/index.*.js, jsencrypt setPublicKey).
 _LOGIN_PUBLIC_KEY = (
@@ -65,6 +73,14 @@ def encrypt_password(password: str) -> str:
     return base64.b64encode(key.encrypt(password.encode(), padding.PKCS1v15())).decode()
 
 
+def _is_eu_redirect(message: str) -> bool:
+    """True when the international node refuses an account moved to the
+    European site (or demands a newer app, which for migrated accounts
+    is the same refusal)."""
+    text = message.lower()
+    return "european site" in text or "update your app" in text
+
+
 class FelicitySolarApi:
     """Minimal async client covering login, device list and snapshots."""
 
@@ -74,27 +90,41 @@ class FelicitySolarApi:
         self._username = username
         self._password = password
         self._token: str | None = None
+        self._api_base = API_BASE_INT
+        self._node = "INT"
 
     async def async_login(self) -> None:
-        """Exchange credentials for a token."""
-        data = await self._post(
-            "/userlogin",
-            {
-                "userName": self._username,
-                "password": encrypt_password(self._password),
-                "version": "1.0",
-            },
-            auth=False,
-        )
+        """Exchange credentials for a token, switching to the EU node if
+        the account was moved to the European site."""
+        try:
+            data = await self._login_once()
+        except FelicitySolarError as err:
+            if self._node == "EU" or not _is_eu_redirect(str(err)):
+                raise
+            _LOGGER.debug("Account moved to the European site, retrying on EU node")
+            self._api_base = API_BASE_EU
+            self._node = "EU"
+            data = await self._login_once()
         token = data.get("token")
         if not token:
             raise FelicitySolarAuthError("Login response contained no token")
         self._token = token
 
+    async def _login_once(self) -> dict[str, Any]:
+        return await self._post(
+            "/app/base/userlogin",
+            {
+                "userName": self._username,
+                "password": encrypt_password(self._password),
+                "version": APP_VERSION,
+            },
+            auth=False,
+        )
+
     async def async_get_devices(self) -> list[dict[str, Any]]:
         """Return every device visible to the account."""
         data = await self._post(
-            "/device/list_device_all_type", {"pageNum": 1, "pageSize": 100}
+            "/app/device/list_device_all_type", {"pageNum": 1, "pageSize": 100}
         )
         return data.get("dataList") or []
 
@@ -108,7 +138,7 @@ class FelicitySolarApi:
         """
         local_now = datetime.now(timezone.utc).astimezone(timezone(tz_offset))
         return await self._post(
-            "/device/get_device_snapshot",
+            "/app/device/get_device_snapshot",
             {
                 "deviceSn": device_sn,
                 "deviceType": device_type,
@@ -123,13 +153,18 @@ class FelicitySolarApi:
         if auth and self._token is None:
             await self.async_login()
 
-        headers = {"lang": "en_US", "source": "WEB"}
+        headers = {
+            "lang": "en_US",
+            "source": "ANDROID",
+            "version": APP_VERSION,
+            "Node": self._node,
+        }
         if auth and self._token:
             headers["Authorization"] = self._token
 
         try:
             response = await self._session.post(
-                f"{API_BASE}{path}", json=payload, headers=headers
+                f"{self._api_base}{path}", json=payload, headers=headers
             )
             response.raise_for_status()
             body = await response.json(content_type=None)
